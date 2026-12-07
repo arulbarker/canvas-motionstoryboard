@@ -1252,7 +1252,8 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
   const LOGIN_CFG = {
     SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyMuXA4eSmvQg_CDss9JIsJnhmxt8DG3vuNRDp5Lmn4srj3AGw03jKZSbau_mMvOpRq/exec',
     APP_SECRET: 'mYstbQ528iBELKLTnQ2vlMMPlmFi',
-    BUY_URL: 'https://lynk.id/arullagi/xl15819jgrz1'
+    BUY_URL: 'https://lynk.id/arullagi/xl15819jgrz1',
+    TUTORIAL_URL: 'https://youtu.be/R9FhYdeQsyw'
   };
   (function initLogin() {
     const store = {
@@ -1325,6 +1326,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
       if (email) { try { await api('logout', email); } catch (e) {} }
       backToLogin('');
     });
+    document.querySelectorAll('[data-tutorial]').forEach(b => b.addEventListener('click', () => { try { window.open(LOGIN_CFG.TUTORIAL_URL, '_blank', 'noopener'); } catch (e) {} }));
     if (LOGIN_CFG.BUY_URL) {
       $('login-buy').classList.remove('hidden');
       $('buy-btn').addEventListener('click', () => { try { window.open(LOGIN_CFG.BUY_URL, '_blank', 'noopener'); } catch (e) {} });
