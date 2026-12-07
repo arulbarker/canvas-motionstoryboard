@@ -1252,7 +1252,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
   const LOGIN_CFG = {
     SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyMuXA4eSmvQg_CDss9JIsJnhmxt8DG3vuNRDp5Lmn4srj3AGw03jKZSbau_mMvOpRq/exec',
     APP_SECRET: 'mYstbQ528iBELKLTnQ2vlMMPlmFi',
-    BUY_URL: ''
+    BUY_URL: 'https://lynk.id/arullagi/xl15819jgrz1'
   };
   (function initLogin() {
     const store = {
