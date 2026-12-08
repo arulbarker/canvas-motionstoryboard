@@ -54,7 +54,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ---- Gaya Saya: gaya custom dari gambar, disimpan di perangkat (localStorage) ----
   const CUSTOM_KEY = 'msb_custom_styles';
-  FAMILIES.push(['custom', 'Gaya Saya']);
+  FAMILIES.splice(1, 0, ['nusantara', 'Nusantara']);
+  FAMILIES.push(['movement', 'Aliran Seni'], ['custom', 'Gaya Saya']);
   function loadCustomStyles() {
     try { return JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]'); } catch (e) { return []; }
   }
@@ -63,23 +64,101 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   loadCustomStyles().forEach(s => STYLES.push(s));
 
+  // ---- Katalog gaya tambahan: styles.json di CDN, cache di perangkat, 68 gaya bawaan tetap jadi cadangan ----
+  const KATALOG_KEY = 'msb_katalog';
+  const KATALOG_REPO = 'arulbarker/canvas-motionstoryboard';
+  const KATALOG_FAMS = ['3d', 'horror', 'retro', 'drawing', 'graphic', 'paint', 'craft', 'print', 'technical', 'movement', 'nusantara'];
+  const KHEX = /^#[0-9A-Fa-f]{6}$/;
+  function cleanCatalogStyle(js) {
+    if (!js || typeof js !== 'object') return null;
+    const key = String(js.key || '');
+    const p = js.palette || {};
+    const sw = (Array.isArray(p.swatches) ? p.swatches : []).filter(c => KHEX.test(c)).slice(0, 8);
+    if (!/^[a-z0-9-]{3,40}$/.test(key) || !KATALOG_FAMS.includes(js.family) || !js.label || !js.desc) return null;
+    if (![p.bg, p.ink, p.accent].every(c => KHEX.test(c || '')) || sw.length < 3) return null;
+    const font = (f) => /^[A-Za-z0-9 ]{2,60}$/.test(f || '') ? f : 'Inter';
+    const list = (a, n) => (Array.isArray(a) ? a : []).map(String).filter(Boolean).slice(0, n);
+    return { key, family: js.family, label: String(js.label).slice(0, 28), sub: String(js.sub || '').slice(0, 28), desc: String(js.desc).slice(0, 600),
+      palette: { bg: p.bg, ink: p.ink, accent: p.accent, accent2: KHEX.test(p.accent2 || '') ? p.accent2 : null, swatches: sw },
+      fonts: { display: font(js.fonts && js.fonts.display), body: font(js.fonts && (js.fonts.body || js.fonts.display)) },
+      avoid: list(js.avoid, 5), confusable: list(js.confusable, 3), motion: js.motion ? String(js.motion).slice(0, 300) : null, katalog: true };
+  }
+  function sisipGaya(arr) {
+    const at = STYLES.findIndex(s => s.family === 'custom');
+    STYLES.splice(at < 0 ? STYLES.length : at, 0, ...arr);
+  }
+  function pasangKatalog(arr) {
+    if (!Array.isArray(arr)) return 0;
+    const taken = new Set(STYLES.filter(s => !s.katalog).map(s => s.key));
+    const baru = [];
+    arr.forEach(js => { const st = cleanCatalogStyle(js); if (st && !taken.has(st.key)) { taken.add(st.key); baru.push(st); } });
+    if (!baru.length) return 0;
+    const keys = new Set(baru.map(s => s.key));
+    for (let i = STYLES.length - 1; i >= 0; i--) if (STYLES[i].katalog && keys.has(STYLES[i].key)) STYLES.splice(i, 1);
+    sisipGaya(baru);
+    return baru.length;
+  }
+  const isiKatalog = (js) => Array.isArray(js) ? js : (js && Array.isArray(js.styles) ? js.styles : null);
+  try { pasangKatalog(isiKatalog(JSON.parse(localStorage.getItem(KATALOG_KEY) || 'null'))); } catch (e) {}
+  async function muatKatalog() {
+    const urls = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? ['styles.json'] : [];
+    urls.push(`https://cdn.jsdelivr.net/gh/${KATALOG_REPO}@main/styles.json`, `https://fastly.jsdelivr.net/gh/${KATALOG_REPO}@main/styles.json`,
+      `https://raw.githubusercontent.com/${KATALOG_REPO}/main/styles.json`);
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, { cache: 'no-cache' });
+        if (!r.ok) continue;
+        const arr = isiKatalog(await r.json());
+        if (!arr || !pasangKatalog(arr)) continue;
+        try { localStorage.setItem(KATALOG_KEY, JSON.stringify(arr)); } catch (e) {}
+        renderStyles();
+        return;
+      } catch (e) {}
+    }
+  }
+  // Salinan gaya katalog ikut disimpan di preset/seri, supaya tetap bisa dipakai walau katalog berubah atau gagal dimuat.
+  const snapGaya = (key) => { const st = STYLES.find(s => s.key === key); return st && st.katalog ? JSON.parse(JSON.stringify(st)) : null; };
+  function pastikanGaya(key, snap) {
+    if (STYLES.some(s => s.key === key)) return true;
+    const st = snap && snap.key === key ? cleanCatalogStyle(snap) : null;
+    if (!st) return false;
+    sisipGaya([st]);
+    return true;
+  }
+
   const styleOf = (key) => STYLES.find(s => s.key === key) || STYLES[0];
-  let activeFamily = 'all';
+  let activeFamily = 'all', styleQuery = '', styleLimit = 60;
+  function cocokCari(s, words) {
+    const fam = (FAMILIES.find(f => f[0] === s.family) || [])[1] || '';
+    const hay = (s.label + ' ' + s.sub + ' ' + s.key + ' ' + fam + ' ' + s.desc).toLowerCase();
+    return words.every(w => hay.includes(w));
+  }
   function renderStyles() {
     $('family-tabs').innerHTML = FAMILIES.map(([k, l]) => `<button type="button" class="tab${k === activeFamily ? ' selected' : ''}" data-fam="${k}">${l}</button>`).join('');
-    const list = STYLES.filter(s => activeFamily === 'all' || s.family === activeFamily);
+    const words = styleQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = STYLES.filter(s => (activeFamily === 'all' || s.family === activeFamily) && (!words.length || cocokCari(s, words)));
+    const list = all.slice(0, styleLimit);
+    const pilihan = all.find(s => s.key === state.style);
+    if (pilihan && !list.includes(pilihan)) list.unshift(pilihan);
+    const sisa = all.length - list.length;
+    const kosong = words.length ? `Tidak ada gaya yang cocok dengan "${esc(styleQuery)}". Coba kata lain.`
+      : activeFamily === 'custom' ? 'Belum ada gaya sendiri. Klik "Gaya dari Gambar" lalu upload 1–3 contoh gambar yang gayanya kamu suka.'
+      : 'Katalog gaya tambahan belum termuat. Periksa koneksi internet lalu muat ulang halaman.';
     $('style-grid').innerHTML = list.length ? list.map(s => `
       <button type="button" class="style-card relative${s.key === state.style ? ' selected' : ''}" data-style="${s.key}">
         <div class="swatches">${s.palette.swatches.slice(0, 6).map(c => `<span style="background:${c}"></span>`).join('')}</div>
         <b>${esc(s.label)}</b><small>${esc(s.sub)}</small>
         ${s.family === 'custom' ? `<span data-del-style="${s.key}" title="Hapus gaya ini" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-white border text-red-500 text-xs flex items-center justify-center"><i class="fas fa-trash pointer-events-none"></i></span>` : ''}
-      </button>`).join('')
-      : '<p class="col-span-2 text-xs text-gray-400 p-2">Belum ada gaya sendiri. Klik "Gaya dari Gambar" lalu upload 1–3 contoh gambar yang gayanya kamu suka.</p>';
+      </button>`).join('') + (sisa > 0 ? `<button type="button" data-more class="col-span-2 btn-secondary text-xs py-2">Tampilkan ${Math.min(sisa, 60)} gaya lagi (${sisa} tersisa)</button>` : '')
+      : `<p class="col-span-2 text-xs text-gray-400 p-2">${kosong}</p>`;
+    $('style-count').textContent = `${STYLES.length} gaya`;
     const st = styleOf(state.style);
     $('style-detail').innerHTML = `<b class="text-gray-800">${esc(st.label)}</b> — ${esc(st.desc)}<br><span class="text-red-600">Dihindari:</span> ${esc(st.avoid.join(', '))}<br><span class="text-gray-500">Font: ${esc(st.fonts.display || '-')} / ${esc(st.fonts.body || '-')}</span>`;
   }
-  $('family-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-fam]'); if (!b) return; activeFamily = b.dataset.fam; renderStyles(); });
+  $('family-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-fam]'); if (!b) return; activeFamily = b.dataset.fam; styleLimit = 60; renderStyles(); });
+  $('style-search').addEventListener('input', (e) => { styleQuery = e.target.value.trim(); if (styleQuery) activeFamily = 'all'; styleLimit = 60; renderStyles(); });
   $('style-grid').addEventListener('click', (e) => {
+    if (e.target.closest('[data-more]')) { styleLimit += 60; renderStyles(); return; }
     const del = e.target.closest('[data-del-style]');
     if (del) {
       e.stopPropagation();
@@ -97,6 +176,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (story && story.style !== state.style && !suppressApply) restyleStory(state.style);
   });
   renderStyles();
+  muatKatalog();
   $('voice').innerHTML = VOICES.map(v => `<option value="${v.id}">${v.id} — ${v.g === 'F' ? 'Wanita' : 'Pria'}, ${v.d}</option>`).join('');
   $('tone').innerHTML = TONES.map((t, i) => `<option value="${i}">${esc(t.label)}</option>`).join('');
 
@@ -1080,7 +1160,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
   const confirmBox = (t) => modalBox(t, false);
 
   function currentSettings() {
-    return { style: state.style, lang: state.lang, durSec: state.durSec, ratio: state.ratio, charMode: state.charMode,
+    return { style: state.style, styleSnap: snapGaya(state.style), lang: state.lang, durSec: state.durSec, ratio: state.ratio, charMode: state.charMode,
       voice: $('voice').value, tone: $('tone').value,
       adv: JSON.parse(JSON.stringify(adv)), colors: [$('adv-c1').value, $('adv-c2').value, $('adv-c3').value] };
   }
@@ -1112,8 +1192,8 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
       clickVal('mode-grid', a.mode || 'quick');
       [['adv-ambient', 'ambient'], ['adv-count', 'count'], ['adv-location', 'location'], ['adv-culture', 'culture'], ['adv-time', 'time'], ['adv-weather', 'weather'],
        ['adv-camstyle', 'camStyle'], ['adv-camangle', 'camAngle'], ['adv-palmode', 'palMode'], ['adv-text', 'textMode']].forEach(([g, k]) => clickVal(g, a[k] == null ? '' : a[k]));
-      if (STYLES.some(s => s.key === p.style)) { state.style = p.style; activeFamily = 'all'; renderStyles(); }
-      else notify('Gaya di pengaturan ini (gaya custom) tidak ada di perangkat ini. Pengaturan lain tetap dimuat.');
+      if (pastikanGaya(p.style, p.styleSnap)) { state.style = p.style; activeFamily = 'all'; renderStyles(); }
+      else notify('Gaya di pengaturan ini tidak ada di perangkat ini (gaya custom, atau katalog gaya belum termuat). Pengaturan lain tetap dimuat.');
       renderPlan();
     } finally { suppressApply = false; }
   }
@@ -1162,7 +1242,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
     showSeriesInfo(list.find(r => r.id === $('series-select').value));
   }
   function showSeriesInfo(r) {
-    $('series-info').textContent = r ? `${r.episodes.length} episode · gaya ${styleOf(r.style).label} · terakhir: "${(r.episodes[r.episodes.length - 1] || {}).title || '-'}"${r.charImg ? '' : ' · belum ada gambar lembar karakter'}` : '';
+    $('series-info').textContent = r ? `${r.episodes.length} episode · gaya ${(STYLES.find(s => s.key === r.style) || r.styleSnap || styleOf(r.style)).label} · terakhir: "${(r.episodes[r.episodes.length - 1] || {}).title || '-'}"${r.charImg ? '' : ' · belum ada gambar lembar karakter'}` : '';
   }
   $('series-select').addEventListener('change', async () => { try { showSeriesInfo(await seriesDB.get($('series-select').value)); } catch (e) {} });
 
@@ -1191,7 +1271,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
       const n = story.episode || (rec.episodes.length + 1);
       const summary = await summarizeStory();
       rec.episodes = rec.episodes.filter(e => e.n !== n).concat([{ n, title: story.title, summary, savedAt: Date.now() }]).sort((a, b) => a.n - b.n);
-      Object.assign(rec, { style: story.style, adv: story.adv, lang: story.lang, ratio: story.ratio, charMode: story.charMode, voice: story.voice, tone: story.toneIdx,
+      Object.assign(rec, { style: story.style, styleSnap: snapGaya(story.style), adv: story.adv, lang: story.lang, ratio: story.ratio, charMode: story.charMode, voice: story.voice, tone: story.toneIdx,
         targetSec: story.targetSec, characterSheet: story.characterSheet, charImg: story.charImg || rec.charImg || null, updatedAt: Date.now() });
       await seriesDB.put(rec);
       story.seriesId = rec.id; story.episode = n;
@@ -1206,7 +1286,7 @@ ${js.scenes.map(s => `### ${s.sheetLabel} — frame ${s.startFrame}–${s.endFra
     let rec = null;
     try { rec = await seriesDB.get($('series-select').value); } catch (e) {}
     if (!rec) { notify('Pilih seri dulu.'); return; }
-    applySettings({ style: rec.style, lang: rec.lang, durSec: rec.targetSec, ratio: rec.ratio, charMode: rec.charMode, voice: rec.voice, tone: rec.tone,
+    applySettings({ style: rec.style, styleSnap: rec.styleSnap, lang: rec.lang, durSec: rec.targetSec, ratio: rec.ratio, charMode: rec.charMode, voice: rec.voice, tone: rec.tone,
       adv: advStateFromSnapshot(rec.adv), colors: rec.adv && rec.adv.palette });
     state.series = rec;
     $('series-banner').innerHTML = `<b>Melanjutkan seri "${esc(rec.name)}" — Episode ${rec.episodes.length + 1}.</b><br>Tulis arah episode ini di kolom Ide (boleh dikosongkan supaya AI melanjutkan sendiri), lalu klik Buat Naskah. Tokoh, gaya, suara & pengaturan memakai seri ini.`;
